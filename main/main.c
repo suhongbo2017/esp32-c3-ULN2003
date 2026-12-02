@@ -5,7 +5,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "driver/usb_serial_jtag_vfs.h"
 #include "sdkconfig.h"
 
 #include "stepper.h"
@@ -18,36 +17,41 @@ static void print_help(void)
            "commands:\n"
            "  step <n>      move n half steps (negative = reverse, 4096/rev)\n"
            "  goto <n>      move to absolute half-step position\n"
-           "  deg <d>       move d degrees (4096 half steps per rev)\n"
+           "  deg <d>       move d degrees\n"
            "  speed <rpm>   set output speed in RPM\n"
            "  stop          abort the current move and release coils\n"
-           "  run           enable demo sweep\n"
-           "  hold          disable demo sweep (keeps position)\n"
+           "  run / hold    enable / disable the demo sweep\n"
            "  release       de-energize coils\n"
            "  status        print position/speed/moving\n"
            "  help          this text\n");
 }
 
 /*
- * Console runs on its own task: printf()/vfprintf() needs well over 1 KB of
- * stack, and the main task only has 3584 bytes. Printing the help text from
- * app_main overflowed it (stack protection fault seen on hardware), so all
- * printing happens here.
+ * Console task.
+ *
+ * Do NOT call usb_serial_jtag_vfs_use_driver() here: with
+ * CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y the console is already routed, and
+ * switching stdout to the VFS driver made the first ESP_LOGI()/printf()
+ * die with a stack protection fault inside _vfprintf_r (seen on hardware).
+ * stdout/stdin via the default console work fine.
  */
 static void console_task(void *arg)
 {
     char line[96];
 
     print_help();
+    printf("motor> ");
+    fflush(stdout);
+
     while (true) {
-        printf("motor> ");
-        fflush(stdout);
         if (fgets(line, sizeof(line), stdin) == NULL) {
-            vTaskDelay(pdMS_TO_TICKS(100));
+            vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
         line[strcspn(line, "\r\n")] = 0;
         if (line[0] == 0) {
+            printf("motor> ");
+            fflush(stdout);
             continue;
         }
 
@@ -58,21 +62,17 @@ static void console_task(void *arg)
         if (!strcmp(cmd, "help")) {
             print_help();
         } else if (!strcmp(cmd, "step") && arg) {
-            long n = strtol(arg, NULL, 0);
-            esp_err_t err = stepper_move((int32_t)n);
-            printf("step %ld -> %s\n", n, esp_err_to_name(err));
+            printf("step %ld -> %s\n", strtol(arg, NULL, 0),
+                   esp_err_to_name(stepper_move((int32_t)strtol(arg, NULL, 0))));
         } else if (!strcmp(cmd, "goto") && arg) {
-            long long n = strtoll(arg, NULL, 0);
-            esp_err_t err = stepper_goto(n);
-            printf("goto %lld -> %s\n", n, esp_err_to_name(err));
+            printf("goto %lld -> %s\n", strtoll(arg, NULL, 0),
+                   esp_err_to_name(stepper_goto(strtoll(arg, NULL, 0))));
         } else if (!strcmp(cmd, "deg") && arg) {
             double d = strtod(arg, NULL);
-            int32_t hs = (int32_t)(d * 4096.0 / 360.0);
-            esp_err_t err = stepper_move(hs);
-            printf("deg %g (%ld half steps) -> %s\n", d, (long)hs, esp_err_to_name(err));
+            printf("deg %g (%ld half steps) -> %s\n", d, (long)(d * 4096.0 / 360.0),
+                   esp_err_to_name(stepper_move((int32_t)(d * 4096.0 / 360.0))));
         } else if (!strcmp(cmd, "speed") && arg) {
-            uint32_t rpm = (uint32_t)strtoul(arg, NULL, 0);
-            stepper_set_rpm(rpm);
+            stepper_set_rpm((uint32_t)strtoul(arg, NULL, 0));
             printf("speed %u rpm\n", (unsigned)stepper_get_rpm());
         } else if (!strcmp(cmd, "stop")) {
             stepper_stop();
@@ -92,15 +92,14 @@ static void console_task(void *arg)
         } else {
             printf("unknown command: %s (try help)\n", cmd);
         }
+        printf("motor> ");
+        fflush(stdout);
     }
 }
 
 void app_main(void)
 {
-    /* Route stdin/stdout through the USB Serial/JTAG driver so fgets() works. */
-    usb_serial_jtag_vfs_use_driver();
-
-    ESP_LOGI(TAG, "ESP32-C3 + ULN2003 + 28BYJ-48 stepper");
+    ESP_LOGI(TAG, "boot");
 
     stepper_config_t cfg = {
         .gpio = {
