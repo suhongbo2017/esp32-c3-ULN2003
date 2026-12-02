@@ -1,0 +1,77 @@
+name: build-and-publish
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py set-target esp32c3
+          idf.py build
+          idf.py size
+
+      - name: Merge into a single image for web flashing
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          cd build
+          python -m esptool --chip esp32c3 merge_bin -o ../docs/firmware.bin \
+            0x0 bootloader/bootloader.bin \
+            0x8000 partition_table/partition-table.bin \
+            0x10000 esp32-c3-uln2003.bin
+          ls -l ../docs/firmware.bin
+
+      - name: Write manifest
+        shell: bash
+        run: |
+          cat > docs/manifest.json <<'JSON'
+          {
+            "name": "ESP32-C3-ULN2003",
+            "version": "1.0.0",
+            "home_assistant_domain": "",
+            "funding_url": "",
+            "builds": [
+              {
+                "chipFamily": "ESP32-C3",
+                "improv": false,
+                "parts": [
+                  { "path": "firmware.bin", "offset": 0 }
+                ]
+              }
+            ]
+          }
+          JSON
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

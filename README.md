@@ -65,3 +65,24 @@ main/
 
 - `idf.py build` 通过（ESP-IDF v5.5.2，target esp32c3），产物 `build/esp32-c3-uln2003.bin`
 - 未经实机验证：上电方向、最大不失步转速取决于电源与电机个体
+
+## 网页烧录（GitHub Actions + ESP Web Tools）
+
+仓库自带 `.github/workflows/build.yml`：push 到 main 后在该 runner 的 `espressif/idf:release-v5.5`
+容器里编译，用 esptool 合并成单镜像 `docs/firmware.bin`，连同 `docs/index.html` 发布到 GitHub Pages。
+打开 Pages 地址即可用浏览器烧录（Chrome / Edge，WebSerial 需要 HTTPS，Pages 默认满足）。
+
+一次性设置：仓库 Settings → Pages → Source 选 **GitHub Actions**，然后 push。
+
+本地等价命令：
+
+```bat
+cd build
+python -m esptool --chip esp32c3 merge_bin -o ..\docs\firmware.bin ^
+  0x0 bootloader\bootloader.bin ^
+  0x8000 partition_table\partition-table.bin ^
+  0x10000 esp32-c3-uln2003.bin
+```
+
+注意：`docs/firmware.bin` 由 CI 生成，不进 git（`.gitignore` 里的 `*.bin`）；manifest 的
+`offset` 为 0 表示整片合并镜像，与上面的 merge 命令对应。

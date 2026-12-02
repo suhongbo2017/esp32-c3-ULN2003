@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-C3-ULN2003 固件烧录</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 640px;
+         margin: 48px auto; padding: 0 20px; line-height: 1.65; }
+  h1 { font-size: 1.5rem; margin-bottom: .2rem; }
+  .sub { color: #777; margin-top: 0; }
+  .card { border: 1px solid #ddd; border-radius: 12px; padding: 20px; margin: 24px 0; }
+  code { background: rgba(127,127,127,.15); padding: .1em .35em; border-radius: 4px; }
+  esp-web-install-button { --md-sys-color-primary: #4f46e5; }
+  .warn { color: #b45309; }
+  ol { padding-left: 1.2rem; }
+</style>
+</head>
+<body>
+  <h1>ESP32-C3-ULN2003</h1>
+  <p class="sub">ESP32-C3 驱动 ULN2003 + 28BYJ-48 步进电机</p>
+
+  <div class="card">
+    <ol>
+      <li>用 <b>Chrome 或 Edge</b> 打开本页（需要 WebSerial，Firefox/Safari 不支持）。</li>
+      <li>USB 线接开发板，点下面的按钮，选择串口。</li>
+      <li>若连不上，按住 BOOT 再点 RST 进入下载模式后重试。</li>
+    </ol>
+    <p class="warn">烧录会覆盖设备上的现有固件。</p>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">连接并烧录</button>
+      <span slot="unsupported">当前浏览器不支持 WebSerial，请使用 Chrome / Edge。</span>
+      <span slot="not-allowed">需要 HTTPS 才能访问串口。</span>
+    </esp-web-install-button>
+  </div>
+
+  <div class="card">
+    <b>烧录后</b>：串口 115200，输入 <code>help</code> 查看命令；
+    <code>step 4096</code> 转一圈，<code>deg 90</code> 转 90°，<code>release</code> 断电。
+  </div>
+</body>
+</html>
