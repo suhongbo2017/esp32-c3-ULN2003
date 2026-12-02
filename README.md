@@ -1,0 +1,67 @@
+# ESP32-C3 + ULN2003 + 28BYJ-48 步进电机
+
+用 ESP32-C3 驱动 ULN2003 达林顿阵列板上的 28BYJ-48 五线单极步进电机。
+带串口命令、绝对位置、速度设置和开机 90° 往返演示。
+
+## 接线
+
+| 28BYJ-48 / ULN2003 | ESP32-C3 |
+|---|---|
+| IN1 | GPIO4 |
+| IN2 | GPIO5 |
+| IN3 | GPIO6 |
+| IN4 | GPIO7 |
+| VCC (红) | **外部 5V**（不要用 3V3） |
+| GND | 与 ESP32-C3 共地 |
+
+ULN2003 板上的 4 个跳线帽保持短接（电机直接插板上）。
+GPIO 与引脚方向可在 `idf.py menuconfig` → *Stepper (28BYJ-48 + ULN2003)* 里改。
+
+**注意**：28BYJ-48 工作电流约 200–300 mA/相，必须用独立 5V 电源，不能从开发板 3V3 取电；
+长时间静止时建议 `release` 断电，否则电机和 ULN2003 都会发热。
+
+## 参数
+
+- 28BYJ-48：内部 32 步/圈，减速比 1:64 → **2048 整步/输出圈，半步驱动 4096 半步/圈**
+- 默认速度 10 RPM（输出轴），可在 1–60 RPM 之间调整
+- 驱动方式：8 拍半步序列表，按时间片推进，阻塞式任务（优先级 5）
+
+## 编译与烧录
+
+本机使用 `G:\Espressif\frameworks\esp-idf-v5.5.2`，包装脚本：
+`C:\Users\Administrator\AppData\Local\Temp\idf55.bat`
+
+```bat
+set IDF_PROJECT_DIR=C:\Users\Administrator\pi-cwd-20260603\ESP32-C3-ULN2003
+%TEMP%\idf55.bat set-target esp32c3
+%TEMP%\idf55.bat build
+%TEMP%\idf55.bat -p COMx flash monitor
+```
+
+## 串口命令（USB Serial/JTAG，115200）
+
+```
+step <n>      相对移动 n 个半步（负数反转，4096 = 一圈）
+goto <n>      移动到绝对半步位置
+deg <d>       移动 d 度（+ 顺时针）
+speed <rpm>   设置输出轴转速
+stop          停止并断电
+run / hold    开/关开机演示（90° 往返）
+release       断电（无保持力矩）
+status        打印位置/速度/是否运行
+help          帮助
+```
+
+## 结构
+
+```
+main/
+  main.c        控制台 + 初始化
+  stepper.c/.h  半步驱动、运动任务、位置跟踪
+  Kconfig.projbuild  引脚、每圈半步数、默认转速、演示开关
+```
+
+## 已验证
+
+- `idf.py build` 通过（ESP-IDF v5.5.2，target esp32c3），产物 `build/esp32-c3-uln2003.bin`
+- 未经实机验证：上电方向、最大不失步转速取决于电源与电机个体

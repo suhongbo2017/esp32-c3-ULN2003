@@ -1,0 +1,38 @@
+menu "Stepper (28BYJ-48 + ULN2003)"
+
+    config STEPPER_IN1_GPIO
+        int "IN1 GPIO"
+        default 4
+
+    config STEPPER_IN2_GPIO
+        int "IN2 GPIO"
+        default 5
+
+    config STEPPER_IN3_GPIO
+        int "IN3 GPIO"
+        default 6
+
+    config STEPPER_IN4_GPIO
+        int "IN4 GPIO"
+        default 7
+
+    config STEPPER_HALFSTEPS_PER_REV
+        int "Half steps per output revolution"
+        default 4096
+        help
+            28BYJ-48: 32 steps/rev internal x 64:1 gearbox = 2048 full steps,
+            half-step drive = 4096 half steps per output revolution.
+
+    config STEPPER_DEFAULT_RPM
+        int "Default speed (output RPM)"
+        range 1 60
+        default 10
+
+    config STEPPER_DEMO_ENABLE
+        bool "Run demo sweep at boot"
+        default y
+        help
+            Slowly turn 90 degrees clockwise and back, repeatedly.
+            Send "stop" over the serial console to hold position.
+
+endmenu
