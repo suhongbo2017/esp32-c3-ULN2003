@@ -162,10 +162,9 @@ esp_err_t stepper_init(const stepper_config_t *cfg)
         return ESP_ERR_NO_MEM;
     }
     s_inited = true;
-    ESP_LOGI(TAG, "ready: IN=%d,%d,%d,%d halfsteps/rev=%u rpm=%u demo=%d",
-             cfg->gpio[0], cfg->gpio[1], cfg->gpio[2], cfg->gpio[3],
-             (unsigned)cfg->halfsteps_per_rev, (unsigned)cfg->rpm,
-             (int)cfg->demo);
+    /* Keep this string fixed: newlib vfprintf needs >3 KB of stack on RISC-V and
+     * the main task stack is small; multi-argument formats overflowed it. */
+    ESP_LOGI(TAG, "driver ready");
     return ESP_OK;
 }
 
