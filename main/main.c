@@ -28,9 +28,17 @@ static void print_help(void)
            "  help          this text\n");
 }
 
+/*
+ * Console runs on its own task: printf()/vfprintf() needs well over 1 KB of
+ * stack, and the main task only has 3584 bytes. Printing the help text from
+ * app_main overflowed it (stack protection fault seen on hardware), so all
+ * printing happens here.
+ */
 static void console_task(void *arg)
 {
     char line[96];
+
+    print_help();
     while (true) {
         printf("motor> ");
         fflush(stdout);
@@ -89,10 +97,10 @@ static void console_task(void *arg)
 
 void app_main(void)
 {
+    /* Route stdin/stdout through the USB Serial/JTAG driver so fgets() works. */
     usb_serial_jtag_vfs_use_driver();
 
     ESP_LOGI(TAG, "ESP32-C3 + ULN2003 + 28BYJ-48 stepper");
-    ESP_LOGI(TAG, "console ready; type 'help'");
 
     stepper_config_t cfg = {
         .gpio = {
@@ -107,6 +115,5 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(stepper_init(&cfg));
 
-    print_help();
-    xTaskCreate(console_task, "console", 4096, NULL, 4, NULL);
+    xTaskCreate(console_task, "console", 6144, NULL, 4, NULL);
 }
