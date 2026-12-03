@@ -34,28 +34,58 @@ static void print_help(void)
 /* Do NOT call usb_serial_jtag_vfs_use_driver() here: the console is already
  * routed with CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y and switching stdout to the
  * VFS driver crashed inside _vfprintf_r (see docs/NOTES.md). */
+static void handle_line(char *line);
+
 static void console_task(void *arg)
 {
     char line[96];
+    size_t len = 0;
 
     print_help();
-
     printf("motor> ");
     fflush(stdout);
+
     while (true) {
-        if (fgets(line, sizeof(line), stdin) == NULL) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+        int c = fgetc(stdin);
+        if (c == EOF) {
+            vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        line[strcspn(line, "\r\n")] = 0;
-
-        char *cmd = strtok(line, " ");
-        char *a1 = strtok(NULL, " ");
-        char *a2 = strtok(NULL, " ");
-        if (cmd == NULL || cmd[0] == 0) {
+        if (c == '\r' || c == '\n') {
+            printf("\r\n");
+            line[len] = 0;
+            if (len > 0) {
+                handle_line(line);
+            }
+            len = 0;
+            printf("motor> ");
+            fflush(stdout);
             continue;
         }
+        if (c == 8 || c == 127) {          /* backspace */
+            if (len > 0) {
+                len--;
+                printf("\b \b");
+                fflush(stdout);
+            }
+            continue;
+        }
+        if (c >= 32 && c < 127 && len + 1 < sizeof(line)) {
+            line[len++] = (char)c;
+            fputc(c, stdout);              /* echo, some terminals do not */
+            fflush(stdout);
+        }
+    }
+}
 
+static void handle_line(char *line)
+{
+    char *cmd = strtok(line, " ");
+    char *a1 = strtok(NULL, " ");
+    char *a2 = strtok(NULL, " ");
+    if (cmd == NULL || cmd[0] == 0) {
+        return;
+    }
         if (!strcmp(cmd, "help")) {
             print_help();
         } else if (!strcmp(cmd, "step") && a1) {
@@ -114,9 +144,6 @@ static void console_task(void *arg)
         } else {
             printf("unknown command: %s (try help)\n", cmd);
         }
-        printf("motor> ");
-        fflush(stdout);
-    }
 }
 
 void app_main(void)

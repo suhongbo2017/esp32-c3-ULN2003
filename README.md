@@ -121,3 +121,8 @@ stop  abort  run  hold  release  zero  limit <min> <max>  status  help
 - `jog <+1|-1|0>`：连续正转/反转/停，速度用 `speed` 设；到软限位自动停并断线圈。
 - `cfg`：打印 GPIO、每圈半步数、加减速步数、是否持久化。
 - 串口 115200，USB Serial/JTAG，无换行要求（`\r` 或 `\r\n` 均可）。
+
+### 串口输入说明
+
+控制台按字节读取，（CR）、（LF）或  都会结束一行；
+输入会回显，支持退格（0x08/0x7F）。因此 Arduino 监视器、PuTTY（CR）、SecureCRT 等都能直接用。
