@@ -126,3 +126,10 @@ stop  abort  run  hold  release  zero  limit <min> <max>  status  help
 
 控制台按字节读取，CR（0x0D）、LF（0x0A）或 CRLF 都会结束一行；
 输入会回显，支持退格（0x08/0x7F）。Arduino 监视器、PuTTY（CR）、SecureCRT 等都能直接用。
+
+### 转速上限
+
+28BYJ-48 在 5 V + ULN2003 下约 350 半步/秒就会失步（4096 半步/圈 ≈ 5.1 RPM）。
+固件用 `CONFIG_STEPPER_MAX_PPS`（默认 350）硬限速，默认巡航 5 RPM；
+4 个 LED 看起来“全亮”是高频步进的视觉暂留，不代表四相同时导通。
+要更快需要 12 V 电源并调高 `max_pps`。

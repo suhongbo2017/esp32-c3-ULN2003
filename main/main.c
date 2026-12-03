@@ -133,11 +133,12 @@ static void handle_line(char *line)
             stepper_get_limits(&lo, &hi);
             printf("limits [%ld,%ld]\n", (long)lo, (long)hi);
         } else if (!strcmp(cmd, "cfg")) {
-            printf("gpio=%d,%d,%d,%d halfsteps/rev=%ld accel=%ld persist=%d\n",
+            printf("gpio=%d,%d,%d,%d halfsteps/rev=%ld accel=%ld max_pps=%d persist=%d\n",
                    CONFIG_STEPPER_IN1_GPIO, CONFIG_STEPPER_IN2_GPIO,
                    CONFIG_STEPPER_IN3_GPIO, CONFIG_STEPPER_IN4_GPIO,
                    (long)CONFIG_STEPPER_HALFSTEPS_PER_REV,
                    (long)CONFIG_STEPPER_ACCEL_STEPS,
+                   CONFIG_STEPPER_MAX_PPS,
                    (int)CONFIG_STEPPER_PERSIST);
         } else if (!strcmp(cmd, "status")) {
             stepper_print_status();
@@ -160,6 +161,7 @@ void app_main(void)
         .halfsteps_per_rev = CONFIG_STEPPER_HALFSTEPS_PER_REV,
         .rpm = CONFIG_STEPPER_DEFAULT_RPM,
         .accel_steps = CONFIG_STEPPER_ACCEL_STEPS,
+        .max_pps = CONFIG_STEPPER_MAX_PPS,
         .limit_min = CONFIG_STEPPER_LIMIT_MIN,
         .limit_max = CONFIG_STEPPER_LIMIT_MAX,
         .demo = CONFIG_STEPPER_DEMO_ENABLE,

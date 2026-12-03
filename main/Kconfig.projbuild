@@ -26,7 +26,18 @@ menu "Stepper (28BYJ-48 + ULN2003)"
     config STEPPER_DEFAULT_RPM
         int "Default cruise speed (output RPM)"
         range 1 60
-        default 10
+        default 5
+        help
+            28BYJ-48 on 5 V has little torque above ~5-6 RPM; the step rate
+            is additionally capped by STEPPER_MAX_PPS.
+
+    config STEPPER_MAX_PPS
+        int "Half steps per second cap"
+        range 50 2000
+        default 350
+        help
+            Hard limit on the step rate. 4096 half steps per revolution, so
+            350 pps = 5.1 RPM. Higher values need 12 V or a geared-down load.
 
     config STEPPER_ACCEL_STEPS
         int "Half steps used for the speed ramp"

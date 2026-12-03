@@ -12,7 +12,8 @@ typedef struct {
     int gpio[4];                /* IN1..IN4 */
     uint32_t halfsteps_per_rev;
     uint32_t rpm;               /* cruise speed, output shaft RPM */
-    uint32_t accel_steps;       /* half steps used to ramp up/down (0 = off) */
+    uint32_t accel_steps;
+    uint32_t max_pps;           /* hard cap on half steps per second */       /* half steps used to ramp up/down (0 = off) */
     int32_t limit_min;          /* soft limit, inclusive */
     int32_t limit_max;          /* soft limit, inclusive */
     bool demo;

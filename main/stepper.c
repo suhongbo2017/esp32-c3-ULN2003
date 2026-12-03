@@ -112,6 +112,12 @@ static uint32_t step_delay_us(uint32_t rpm)
     uint32_t us = (uint32_t)(60000000ULL / hpsec);
     if (us > 40000) us = 40000;
     if (us < 500)  us = 500;
+    /* 28BYJ-48 on 5 V stalls above a few hundred half steps/s: never go
+     * faster than max_pps regardless of the requested RPM. */
+    if (s_cfg.max_pps) {
+        uint32_t min_us = 1000000U / s_cfg.max_pps;
+        if (us < min_us) us = min_us;
+    }
     return us;
 }
 
