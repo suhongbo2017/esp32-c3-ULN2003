@@ -115,3 +115,9 @@ stop  abort  run  hold  release  zero  limit <min> <max>  status  help
 ```
 
 当前控制入口只有 USB 串口（设备 WiFi 受限，暂不做 HTTP/MQTT）。
+
+### 串口命令补充
+
+- `jog <+1|-1|0>`：连续正转/反转/停，速度用 `speed` 设；到软限位自动停并断线圈。
+- `cfg`：打印 GPIO、每圈半步数、加减速步数、是否持久化。
+- 串口 115200，USB Serial/JTAG，无换行要求（`\r` 或 `\r\n` 均可）。

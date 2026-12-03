@@ -40,6 +40,7 @@ static volatile bool s_abort;     /* stop now, release coils */
 static volatile bool s_release_requested;
 static volatile int32_t s_position;
 static volatile uint8_t s_phase;
+static volatile int8_t s_jog;      /* +1 forward, -1 reverse, 0 idle */
 static bool s_inited;
 static nvs_handle_t s_nvs;
 static bool s_nvs_ok;
@@ -202,6 +203,18 @@ static void stepper_task(void *arg)
             if (!s_cfg.demo && !s_moving) {
                 coils_off();
             }
+        } else if (s_jog != 0 && !s_moving) {
+            /* Continuous jog: one half step per loop at cruise speed. */
+            int32_t next = s_position + s_jog;
+            if (within_limits(next)) {
+                s_phase = (uint8_t)((s_phase + (s_jog > 0 ? 1 : 7)) & 7);
+                apply_phase(s_phase);
+                s_position = next;
+                sleep_us(step_delay_us(s_cfg.rpm));
+            } else {
+                s_jog = 0;
+                coils_off();
+            }
         } else if (s_cfg.demo && !s_moving) {
             int32_t quarter = (int32_t)(s_cfg.halfsteps_per_rev / 4);
             int32_t fwd = s_position + quarter;
@@ -283,6 +296,7 @@ esp_err_t stepper_move(int32_t halfsteps)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
     if (!within_limits(s_position + halfsteps)) return ESP_ERR_INVALID_ARG;
+    s_jog = 0;
     move_cmd_t cmd = {.delta = halfsteps, .absolute = false};
     return xQueueSend(s_queue, &cmd, 0) == pdPASS ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
@@ -291,23 +305,27 @@ esp_err_t stepper_goto(int32_t target)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
     if (!within_limits(target)) return ESP_ERR_INVALID_ARG;
+    s_jog = 0;
     move_cmd_t cmd = {.absolute = true, .target = target};
     return xQueueSend(s_queue, &cmd, 0) == pdPASS ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 void stepper_stop(void)
 {
+    s_jog = 0;
     s_stop = true;
 }
 
 void stepper_abort(void)
 {
+    s_jog = 0;
     s_abort = true;
     s_release_requested = true;
 }
 
 void stepper_release(void)
 {
+    s_jog = 0;
     s_abort = true;
     s_release_requested = true;
 }
@@ -365,9 +383,31 @@ bool stepper_is_demo(void)
 void stepper_set_demo(bool on)
 {
     s_cfg.demo = on;
-    if (!on) {
+    if (on) {
+        s_jog = 0;
+    } else {
         s_stop = true;
     }
+}
+
+void stepper_jog(int8_t dir)
+{
+    if (dir > 0) {
+        s_jog = 1;
+    } else if (dir < 0) {
+        s_jog = -1;
+    } else {
+        s_jog = 0;
+        s_release_requested = true;
+    }
+    if (s_jog != 0) {
+        s_cfg.demo = false;
+    }
+}
+
+int8_t stepper_jog_dir(void)
+{
+    return s_jog;
 }
 
 void stepper_print_status(void)

@@ -50,6 +50,11 @@ bool stepper_is_moving(void);
 bool stepper_is_demo(void);
 void stepper_set_demo(bool on);
 
+/* Continuous jog: +1 = forward, -1 = reverse, 0 = stop. Any move/stop/abort
+ * command clears it. */
+void stepper_jog(int8_t dir);
+int8_t stepper_jog_dir(void);
+
 void stepper_print_status(void);
 
 #ifdef __cplusplus
