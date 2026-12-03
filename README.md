@@ -124,5 +124,5 @@ stop  abort  run  hold  release  zero  limit <min> <max>  status  help
 
 ### 串口输入说明
 
-控制台按字节读取，（CR）、（LF）或  都会结束一行；
-输入会回显，支持退格（0x08/0x7F）。因此 Arduino 监视器、PuTTY（CR）、SecureCRT 等都能直接用。
+控制台按字节读取，CR（0x0D）、LF（0x0A）或 CRLF 都会结束一行；
+输入会回显，支持退格（0x08/0x7F）。Arduino 监视器、PuTTY（CR）、SecureCRT 等都能直接用。
