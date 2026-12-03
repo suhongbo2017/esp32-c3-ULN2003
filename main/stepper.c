@@ -41,6 +41,7 @@ static volatile bool s_release_requested;
 static volatile int32_t s_position;
 static volatile uint8_t s_phase;
 static volatile int8_t s_jog;      /* +1 forward, -1 reverse, 0 idle */
+static int32_t s_jog_counter;
 static bool s_inited;
 static nvs_handle_t s_nvs;
 static bool s_nvs_ok;
@@ -184,7 +185,10 @@ static void stepper_task(void *arg)
             coils_off();
         }
 
-        if (xQueueReceive(s_queue, &cmd, pdMS_TO_TICKS(50)) == pdPASS) {
+        /* When jogging, poll the queue without a 50 ms wait: that wait would
+         * throttle the jog to ~20 half steps/s. */
+        TickType_t wait = (s_jog != 0) ? 0 : pdMS_TO_TICKS(50);
+        if (xQueueReceive(s_queue, &cmd, wait) == pdPASS) {
             int32_t to = cmd.absolute ? cmd.target : (s_position + cmd.delta);
             s_abort = false;
             s_stop = false;
@@ -211,6 +215,10 @@ static void stepper_task(void *arg)
                 apply_phase(s_phase);
                 s_position = next;
                 sleep_us(step_delay_us(s_cfg.rpm));
+                if (++s_jog_counter >= 40) {
+                    s_jog_counter = 0;
+                    vTaskDelay(1);
+                }
             } else {
                 s_jog = 0;
                 coils_off();

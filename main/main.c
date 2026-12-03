@@ -40,9 +40,9 @@ static void console_task(void *arg)
 
     print_help();
 
+    printf("motor> ");
+    fflush(stdout);
     while (true) {
-        printf("motor> ");
-        fflush(stdout);
         if (fgets(line, sizeof(line), stdin) == NULL) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -114,6 +114,8 @@ static void console_task(void *arg)
         } else {
             printf("unknown command: %s (try help)\n", cmd);
         }
+        printf("motor> ");
+        fflush(stdout);
     }
 }
 
