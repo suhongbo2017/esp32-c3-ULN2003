@@ -24,9 +24,29 @@ menu "Stepper (28BYJ-48 + ULN2003)"
             half-step drive = 4096 half steps per output revolution.
 
     config STEPPER_DEFAULT_RPM
-        int "Default speed (output RPM)"
+        int "Default cruise speed (output RPM)"
         range 1 60
         default 10
+
+    config STEPPER_ACCEL_STEPS
+        int "Half steps used for the speed ramp"
+        range 0 4096
+        default 256
+        help
+            0 disables the ramp. The motor starts at 25% of the cruise speed,
+            ramps up over this many half steps and ramps down symmetrically.
+
+    config STEPPER_LIMIT_MIN
+        int "Soft limit: minimum position (half steps)"
+        default -1000000
+
+    config STEPPER_LIMIT_MAX
+        int "Soft limit: maximum position (half steps)"
+        default 1000000
+
+    config STEPPER_PERSIST
+        bool "Keep position and speed in NVS"
+        default y
 
     config STEPPER_DEMO_ENABLE
         bool "Run demo sweep at boot"

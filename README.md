@@ -86,3 +86,32 @@ python -m esptool --chip esp32c3 merge_bin -o ..\docs\firmware.bin ^
 
 注意：`docs/firmware.bin` 由 CI 生成，不进 git（`.gitignore` 里的 `*.bin`）；manifest 的
 `offset` 为 0 表示整片合并镜像，与上面的 merge 命令对应。
+
+## 控制层（L1）
+
+- **运动规划**：单运动任务 + 命令队列；梯形加减速（起步/收尾各 `CONFIG_STEPPER_ACCEL_STEPS` 半步，默认 256，速度从 25% 巡航升到巡航值），高速不丢步。
+- **停止语义**：
+  - `stop`：按 15%/步 衰减减速，保留位置；
+  - `abort` / `release`：立即停止并断开线圈。
+- **软限位**：`CONFIG_STEPPER_LIMIT_MIN/MAX`，越界的 `step/goto` 直接返回 `ESP_ERR_INVALID_ARG`。
+- **持久化**：位置与巡航速度存 NVS（`CONFIG_STEPPER_PERSIST`），重启后接着走；`zero` 把当前位置定义为 0。
+- **看门狗**：步进循环每 40 步让出 1ms，避免高频步进饿死 IDLE 触发 TWDT。
+
+### 单位换算
+
+| 单位 | 含义 | 换算 |
+|---|---|---|
+| 半步 | 驱动最小单位 | 1 圈 = 4096 半步（28BYJ-48 半步驱动） |
+| 度 | 输出轴角度 | 半步 = 度 × 4096 / 360 |
+| 毫米 | 直线位移 | 需要机械参数：mm = 半步 / 4096 × 丝杠导程(mm) |
+
+没有丝杠/皮带轮参数时，毫米没有意义；当前指令统一用半步与度。
+
+### 命令
+
+```
+step <n>  goto <n>  deg <d>  speed <rpm>
+stop  abort  run  hold  release  zero  limit <min> <max>  status  help
+```
+
+当前控制入口只有 USB 串口（设备 WiFi 受限，暂不做 HTTP/MQTT）。

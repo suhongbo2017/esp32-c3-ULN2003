@@ -4,11 +4,15 @@
 #include <string.h>
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
 
 static const char *TAG = "stepper";
+static const char *NVS_NS = "stepper";
 
 /* Half-step excitation sequence: A, AB, B, BC, C, CD, D, DA */
 static const uint8_t k_sequence[8][4] = {
@@ -23,19 +27,22 @@ static const uint8_t k_sequence[8][4] = {
 };
 
 typedef struct {
-    int32_t delta;      /* relative half steps */
-    bool    absolute;   /* use target instead of delta */
-    int64_t target;
+    int32_t delta;
+    bool    absolute;
+    int32_t target;
 } move_cmd_t;
 
 static stepper_config_t s_cfg;
 static QueueHandle_t s_queue;
 static volatile bool s_moving;
-static volatile bool s_stop;
+static volatile bool s_stop;      /* decelerate and stop */
+static volatile bool s_abort;     /* stop now, release coils */
 static volatile bool s_release_requested;
-static volatile int64_t s_position;
-static volatile uint8_t s_phase;   /* index into k_sequence */
+static volatile int32_t s_position;
+static volatile uint8_t s_phase;
 static bool s_inited;
+static nvs_handle_t s_nvs;
+static bool s_nvs_ok;
 
 static inline void apply_phase(uint8_t phase)
 {
@@ -52,37 +59,119 @@ static void coils_off(void)
     }
 }
 
-static void step_delay(void)
+static void store_state(void)
 {
-    /* rpm is the output shaft speed; one rev = halfsteps_per_rev phases.
-     * delay per half step = 60 s / (rpm * halfsteps_per_rev) */
-    uint32_t hpsec = s_cfg.rpm * s_cfg.halfsteps_per_rev;   /* phases per minute */
+    if (!s_nvs_ok) {
+        return;
+    }
+    nvs_set_i32(s_nvs, "pos", s_position);
+    nvs_set_u32(s_nvs, "rpm", s_cfg.rpm);
+    nvs_commit(s_nvs);
+}
+
+/* Effective speed (rpm) at step index i of a move with `total` steps:
+ * linear ramp up over accel_steps, cruise in the middle, ramp down at the end. */
+static uint32_t speed_at(int32_t done, int32_t total)
+{
+    uint32_t cruise = s_cfg.rpm;
+    uint32_t ramp = s_cfg.accel_steps;
+    if (ramp == 0 || total <= 2 * (int32_t)ramp) {
+        /* short move: use half of cruise in the middle if accelerating otherwise */
+        if (ramp == 0) {
+            return cruise;
+        }
+        uint32_t half = cruise / 2 ?: 1;
+        int32_t mid = total / 2;
+        int32_t d = (done < mid) ? done : (total - done);
+        uint32_t span = mid ? (uint32_t)mid : 1;
+        uint32_t v = half + (uint32_t)((cruise - half) * d / span);
+        return v ?: 1;
+    }
+    uint32_t v;
+    if (done < (int32_t)ramp) {
+        uint32_t start = cruise / 4 ?: 1;
+        v = start + (uint32_t)((cruise - start) * done / ramp);
+    } else if (done > total - (int32_t)ramp) {
+        uint32_t start = cruise / 4 ?: 1;
+        v = start + (uint32_t)((cruise - start) * (total - done) / ramp);
+    } else {
+        v = cruise;
+    }
+    return v ?: 1;
+}
+
+/* Delay for one half step at `rpm`, in microseconds. */
+static uint32_t step_delay_us(uint32_t rpm)
+{
+    uint32_t hpsec = rpm * s_cfg.halfsteps_per_rev;   /* half steps per minute */
     if (hpsec == 0) {
         hpsec = 1;
     }
-    uint64_t us = 60000000ULL / hpsec;
-    if (us > 20000) us = 20000;     /* never slower than 50 Hz */
-    if (us < 600)   us = 600;       /* ~1600 half steps/s upper bound */
-    vTaskDelay(pdMS_TO_TICKS(us / 1000) ?: 1);
-    if (us % 1000) {
-        esp_rom_delay_us(us % 1000);
-    }
+    uint32_t us = (uint32_t)(60000000ULL / hpsec);
+    if (us > 40000) us = 40000;
+    if (us < 500)  us = 500;
+    return us;
 }
 
-static void do_move(int64_t from, int64_t to)
+static void sleep_us(uint32_t us)
+{
+    int64_t start = esp_timer_get_time();
+    if (us >= 2000) {
+        vTaskDelay(pdMS_TO_TICKS(us / 1000));
+        us %= 1000;
+        if (us) {
+            esp_rom_delay_us(us);
+        }
+    } else {
+        esp_rom_delay_us(us);
+    }
+    (void)start;
+}
+
+static bool within_limits(int32_t pos)
+{
+    return pos >= s_cfg.limit_min && pos <= s_cfg.limit_max;
+}
+
+static void do_move(int32_t from, int32_t to)
 {
     int dir = (to > from) ? 1 : -1;
-    int64_t remaining = (to > from) ? (to - from) : (from - to);
+    int32_t total = (to > from) ? (to - from) : (from - to);
+    if (total == 0) {
+        return;
+    }
 
     s_moving = true;
-    while (remaining > 0 && !s_stop) {
+    uint32_t factor = 1000;   /* 1000 = full speed, used while decelerating */
+    int32_t since_yield = 0;
+    for (int32_t done = 0; done < total; done++) {
+        if (s_abort) {
+            break;
+        }
+        uint32_t rpm = speed_at(done, total);
+        if (s_stop) {
+            factor = (factor * 85) / 100;
+            rpm = (s_cfg.rpm * factor) / 1000;
+            if (rpm <= (s_cfg.rpm / 5 ?: 1)) {
+                rpm = 0;
+            }
+        }
         s_phase = (uint8_t)((s_phase + (dir > 0 ? 1 : 7)) & 7);
         apply_phase(s_phase);
         s_position += dir;
-        remaining--;
-        step_delay();
+        if (rpm == 0) {
+            break;
+        }
+        sleep_us(step_delay_us(rpm));
+        /* The stepping loop is a hard real-time busy wait; without this the
+         * idle task never runs at high speeds and the task watchdog fires. */
+        if (++since_yield >= 40) {
+            since_yield = 0;
+            vTaskDelay(1);
+        }
     }
     s_moving = false;
+    store_state();
 }
 
 static void stepper_task(void *arg)
@@ -95,31 +184,36 @@ static void stepper_task(void *arg)
         }
 
         if (xQueueReceive(s_queue, &cmd, pdMS_TO_TICKS(50)) == pdPASS) {
-            int64_t from = s_position;
-            int64_t to = cmd.absolute ? cmd.target : (from + cmd.delta);
+            int32_t to = cmd.absolute ? cmd.target : (s_position + cmd.delta);
+            s_abort = false;
             s_stop = false;
-            do_move(from, to);
-            if (s_stop) {
-                ESP_LOGW(TAG, "move stopped at %lld", (long long)s_position);
+            if (!within_limits(to)) {
+                ESP_LOGW(TAG, "move rejected: outside soft limits");
+                continue;
+            }
+            do_move(s_position, to);
+            if (s_abort) {
+                coils_off();
+            } else if (s_stop) {
+                ESP_LOGI(TAG, "move stopped");
             } else {
-                ESP_LOGI(TAG, "position %lld (%d.%02d rev)",
-                         (long long)s_position,
-                         (int)(s_position / (int64_t)s_cfg.halfsteps_per_rev),
-                         (int)((s_position % (int64_t)s_cfg.halfsteps_per_rev) * 100 /
-                               (int64_t)s_cfg.halfsteps_per_rev));
+                ESP_LOGI(TAG, "move done");
             }
-            if (!s_cfg.demo) {
-                coils_off();    /* no holding current in manual mode */
+            if (!s_cfg.demo && !s_moving) {
+                coils_off();
             }
-        } else if (s_cfg.demo && !s_moving && !s_stop) {
-            /* demo: +90 degrees, wait, -90 degrees, wait */
+        } else if (s_cfg.demo && !s_moving) {
             int32_t quarter = (int32_t)(s_cfg.halfsteps_per_rev / 4);
-            move_cmd_t demo = {.delta = quarter, .absolute = false};
-            s_stop = false;
-            do_move(s_position, s_position + quarter);
-            vTaskDelay(pdMS_TO_TICKS(1500));
-            do_move(s_position, s_position - quarter);
-            vTaskDelay(pdMS_TO_TICKS(1500));
+            int32_t fwd = s_position + quarter;
+            int32_t bwd = s_position - quarter;
+            if (within_limits(fwd) && within_limits(bwd)) {
+                s_abort = s_stop = false;
+                do_move(s_position, fwd);
+                vTaskDelay(pdMS_TO_TICKS(1200));
+                s_abort = s_stop = false;
+                do_move(s_position, bwd);
+                vTaskDelay(pdMS_TO_TICKS(1200));
+            }
         }
     }
 }
@@ -133,8 +227,12 @@ esp_err_t stepper_init(const stepper_config_t *cfg)
         return ESP_OK;
     }
     s_cfg = *cfg;
+    if (s_cfg.limit_min > s_cfg.limit_max) {
+        int32_t t = s_cfg.limit_min;
+        s_cfg.limit_min = s_cfg.limit_max;
+        s_cfg.limit_max = t;
+    }
 
-    uint64_t mask = 0;
     for (int i = 0; i < 4; i++) {
         gpio_config_t io = {
             .pin_bit_mask = 1ULL << cfg->gpio[i],
@@ -148,22 +246,35 @@ esp_err_t stepper_init(const stepper_config_t *cfg)
             return err;
         }
         gpio_set_level(cfg->gpio[i], 0);
-        mask |= 1ULL << cfg->gpio[i];
     }
-    (void)mask;
+
+    if (cfg->persist) {
+        esp_err_t err = nvs_flash_init();
+        if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+            nvs_flash_erase();
+            err = nvs_flash_init();
+        }
+        if (err == ESP_OK && nvs_open(NVS_NS, NVS_READWRITE, &s_nvs) == ESP_OK) {
+            s_nvs_ok = true;
+            int32_t pos = 0;
+            uint32_t rpm = 0;
+            if (nvs_get_i32(s_nvs, "pos", &pos) == ESP_OK && within_limits(pos)) {
+                s_position = pos;
+            }
+            if (nvs_get_u32(s_nvs, "rpm", &rpm) == ESP_OK && rpm > 0) {
+                s_cfg.rpm = rpm;
+            }
+        }
+    }
 
     s_queue = xQueueCreate(4, sizeof(move_cmd_t));
     if (s_queue == NULL) {
         return ESP_ERR_NO_MEM;
     }
-
-    BaseType_t ok = xTaskCreate(stepper_task, "stepper", 3072, NULL, 5, NULL);
-    if (ok != pdPASS) {
+    if (xTaskCreate(stepper_task, "stepper", 4096, NULL, 5, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     s_inited = true;
-    /* Keep this string fixed: newlib vfprintf needs >3 KB of stack on RISC-V and
-     * the main task stack is small; multi-argument formats overflowed it. */
     ESP_LOGI(TAG, "driver ready");
     return ESP_OK;
 }
@@ -171,13 +282,15 @@ esp_err_t stepper_init(const stepper_config_t *cfg)
 esp_err_t stepper_move(int32_t halfsteps)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
+    if (!within_limits(s_position + halfsteps)) return ESP_ERR_INVALID_ARG;
     move_cmd_t cmd = {.delta = halfsteps, .absolute = false};
     return xQueueSend(s_queue, &cmd, 0) == pdPASS ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t stepper_goto(int64_t target)
+esp_err_t stepper_goto(int32_t target)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
+    if (!within_limits(target)) return ESP_ERR_INVALID_ARG;
     move_cmd_t cmd = {.absolute = true, .target = target};
     return xQueueSend(s_queue, &cmd, 0) == pdPASS ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
@@ -185,12 +298,17 @@ esp_err_t stepper_goto(int64_t target)
 void stepper_stop(void)
 {
     s_stop = true;
+}
+
+void stepper_abort(void)
+{
+    s_abort = true;
     s_release_requested = true;
 }
 
 void stepper_release(void)
 {
-    s_stop = true;
+    s_abort = true;
     s_release_requested = true;
 }
 
@@ -198,6 +316,7 @@ void stepper_set_rpm(uint32_t rpm)
 {
     if (rpm == 0) rpm = 1;
     s_cfg.rpm = rpm;
+    store_state();
 }
 
 uint32_t stepper_get_rpm(void)
@@ -205,9 +324,32 @@ uint32_t stepper_get_rpm(void)
     return s_cfg.rpm;
 }
 
+void stepper_set_limits(int32_t min, int32_t max)
+{
+    if (min > max) {
+        int32_t t = min;
+        min = max;
+        max = t;
+    }
+    s_cfg.limit_min = min;
+    s_cfg.limit_max = max;
+}
+
+void stepper_get_limits(int32_t *min, int32_t *max)
+{
+    if (min) *min = s_cfg.limit_min;
+    if (max) *max = s_cfg.limit_max;
+}
+
+void stepper_zero(void)
+{
+    s_position = 0;
+    store_state();
+}
+
 int32_t stepper_position(void)
 {
-    return (int32_t)s_position;
+    return s_position;
 }
 
 bool stepper_is_moving(void)
@@ -230,9 +372,11 @@ void stepper_set_demo(bool on)
 
 void stepper_print_status(void)
 {
-    int64_t rev = s_position / (int64_t)s_cfg.halfsteps_per_rev;
-    int64_t rem = s_position % (int64_t)s_cfg.halfsteps_per_rev;
-    printf("position=%lld halfsteps (%lld rev %lld) moving=%d demo=%d rpm=%u\n",
-           (long long)s_position, (long long)rev, (long long)rem,
-           (int)s_moving, (int)s_cfg.demo, (unsigned)s_cfg.rpm);
+    int32_t rev = s_position / (int32_t)s_cfg.halfsteps_per_rev;
+    int32_t rem = s_position % (int32_t)s_cfg.halfsteps_per_rev;
+    int32_t pct = (int32_t)((int64_t)rem * 100 / (int32_t)s_cfg.halfsteps_per_rev);
+    printf("position=%ld halfsteps (%ld rev %ld%%) moving=%d demo=%d rpm=%lu limits=[%ld,%ld]\n",
+           (long)s_position, (long)rev, (long)pct,
+           (int)s_moving, (int)s_cfg.demo, (unsigned long)s_cfg.rpm,
+           (long)s_cfg.limit_min, (long)s_cfg.limit_max);
 }
