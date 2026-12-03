@@ -176,22 +176,45 @@ static void do_move(int32_t from, int32_t to)
     store_state();
 }
 
+/* One half step in `dir` (+1/-1). Returns false at a soft limit. */
+static bool step_once(int dir)
+{
+    int32_t next = s_position + dir;
+    if (!within_limits(next)) {
+        return false;
+    }
+    s_phase = (uint8_t)((s_phase + (dir > 0 ? 1 : 7)) & 7);
+    apply_phase(s_phase);
+    s_position = next;
+    sleep_us(step_delay_us(s_cfg.rpm));
+    if (++s_jog_counter >= 40) {
+        s_jog_counter = 0;
+        vTaskDelay(1);
+    }
+    return true;
+}
+
 static void stepper_task(void *arg)
 {
     move_cmd_t cmd;
+    int32_t demo_dir = 1;
+    int32_t demo_done = 0;
+    int64_t demo_resume = 0;
+
     while (true) {
         if (s_release_requested) {
             s_release_requested = false;
             coils_off();
         }
 
-        /* When jogging, poll the queue without a 50 ms wait: that wait would
-         * throttle the jog to ~20 half steps/s. */
-        TickType_t wait = (s_jog != 0) ? 0 : pdMS_TO_TICKS(50);
+        bool busy = (s_jog != 0) || (s_cfg.demo && !s_moving);
+        TickType_t wait = busy ? 0 : pdMS_TO_TICKS(50);
+
         if (xQueueReceive(s_queue, &cmd, wait) == pdPASS) {
             int32_t to = cmd.absolute ? cmd.target : (s_position + cmd.delta);
             s_abort = false;
             s_stop = false;
+            demo_done = 0;          /* restart the demo sweep after a manual move */
             if (!within_limits(to)) {
                 ESP_LOGW(TAG, "move rejected: outside soft limits");
                 continue;
@@ -208,32 +231,32 @@ static void stepper_task(void *arg)
                 coils_off();
             }
         } else if (s_jog != 0 && !s_moving) {
-            /* Continuous jog: one half step per loop at cruise speed. */
-            int32_t next = s_position + s_jog;
-            if (within_limits(next)) {
-                s_phase = (uint8_t)((s_phase + (s_jog > 0 ? 1 : 7)) & 7);
-                apply_phase(s_phase);
-                s_position = next;
-                sleep_us(step_delay_us(s_cfg.rpm));
-                if (++s_jog_counter >= 40) {
-                    s_jog_counter = 0;
-                    vTaskDelay(1);
-                }
-            } else {
+            if (!step_once(s_jog)) {
                 s_jog = 0;
                 coils_off();
             }
         } else if (s_cfg.demo && !s_moving) {
+            int64_t now = esp_timer_get_time();
+            if (now < demo_resume) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
+            }
             int32_t quarter = (int32_t)(s_cfg.halfsteps_per_rev / 4);
-            int32_t fwd = s_position + quarter;
-            int32_t bwd = s_position - quarter;
-            if (within_limits(fwd) && within_limits(bwd)) {
-                s_abort = s_stop = false;
-                do_move(s_position, fwd);
-                vTaskDelay(pdMS_TO_TICKS(1200));
-                s_abort = s_stop = false;
-                do_move(s_position, bwd);
-                vTaskDelay(pdMS_TO_TICKS(1200));
+            if (!step_once(demo_dir)) {
+                demo_dir = -demo_dir;
+                demo_done = 0;
+                demo_resume = now + 1200000;
+                continue;
+            }
+            if (++demo_done >= quarter) {
+                demo_done = 0;
+                demo_dir = -demo_dir;
+                demo_resume = now + 1200000;   /* 1.2 s pause at each end */
+            }
+        } else if (!s_moving) {
+            /* idle: nothing to do, keep the coils cold */
+            if (!s_cfg.demo && s_jog == 0) {
+                coils_off();
             }
         }
     }
