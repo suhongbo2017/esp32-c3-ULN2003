@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "driver/gpio.h"
 #include "sdkconfig.h"
 
 #include "stepper.h"
@@ -147,6 +148,29 @@ static void handle_line(char *line)
         }
 }
 
+/* BOOT button (GPIO0, active low) as a physical "stop demo" fallback. */
+static void boot_button_task(void *arg)
+{
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << 0,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+    while (true) {
+        if (gpio_get_level(0) == 0) {
+            stepper_set_demo(false);
+            stepper_stop();
+            while (gpio_get_level(0) == 0) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+}
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "boot");
@@ -170,4 +194,5 @@ void app_main(void)
     ESP_ERROR_CHECK(stepper_init(&cfg));
 
     xTaskCreate(console_task, "console", 6144, NULL, 4, NULL);
+    xTaskCreate(boot_button_task, "bootbtn", 2048, NULL, 3, NULL);
 }
